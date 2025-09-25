@@ -6,56 +6,58 @@ class ApprovalController extends BaseModel
 {
     public function index()
     {
-        // Get query parameters
         $page = isset($_GET['page']) ? max(1, intval($_GET['page'])) : 1;
         $limit = isset($_GET['limit']) ? min(100, max(1, intval($_GET['limit']))) : 10;
         $status = isset($_GET['status']) ? $_GET['status'] : 'all';
         $search = isset($_GET['search']) ? trim($_GET['search']) : '';
-        
+
         $offset = ($page - 1) * $limit;
-        
+
         // Build base query
         $base_sql = "FROM external_approvals a 
                     JOIN external_companies c ON a.company_id = c.id";
-        
+
         $where_conditions = [];
         $params = [];
-        
+
         // Status filter
-        if ($status !== 'all') {
+        // echo $status;
+        if ($status !== "all") {
             if ($status === 'pending') {
-                $where_conditions[] = "(a.status = 'pending' OR a.status IS NULL)";
+                $where_conditions[] = "a.status = ? OR a.status is NULL";
+                $params[] = $status;
             } else {
                 $where_conditions[] = "a.status = ?";
                 $params[] = $status;
             }
+
         }
-        
+
         // Search filter
         if (!empty($search)) {
             $where_conditions[] = "(c.name LIKE ? OR a.request_type LIKE ? OR a.data LIKE ?)";
             $search_param = "%$search%";
             $params = array_merge($params, [$search_param, $search_param, $search_param]);
         }
-        
+
         $where_clause = '';
         if (!empty($where_conditions)) {
             $where_clause = " WHERE " . implode(' AND ', $where_conditions);
         }
-        
+
         // Get total count
         $count_sql = "SELECT COUNT(*) as total " . $base_sql . $where_clause;
         $total_result = $this->fetch_one($count_sql, $params);
         $total = $total_result['total'];
-        
+
         // Get paginated data
         $data_sql = "SELECT a.*, 
                            c.name as company_name, 
                            c.prefix,
-                           CONCAT_WS(u.first_name,u.last_name) as approved_by_name
+                           CONCAT_WS(' ', u.first_name,u.last_name) as approved_by_name
                     " . $base_sql . "
                     LEFT JOIN employee u ON a.approved_by = u.id
-                    " . $where_clause . "
+                    $where_clause
                     ORDER BY 
                         CASE 
                             WHEN a.status = 'pending' OR a.status IS NULL THEN 1 
@@ -65,10 +67,10 @@ class ApprovalController extends BaseModel
                         END,
                         a.created_at DESC
                     LIMIT ? OFFSET ?";
-        
+        // echo 'data_sql' . $data_sql . ',.................';
         $data_params = array_merge($params, [$limit, $offset]);
         $approvals = $this->fetch_all($data_sql, $data_params);
-        
+
         $response = [
             'data' => $approvals,
             'pagination' => [
@@ -85,14 +87,13 @@ class ApprovalController extends BaseModel
                 'search' => $search
             ]
         ];
-        
+
         Response::json($response);
     }
 
     public function pending()
     {
-        // Redirect to index with pending filter for backwards compatibility
-        $_GET['status'] = 'pending';
+        // $_GET['status'] = 'pending';
         $this->index();
     }
 
@@ -133,7 +134,7 @@ class ApprovalController extends BaseModel
                 "UPDATE external_approvals SET status = 'approved', approved_by = ?, approved_at = NOW(), admin_comments = ? WHERE id = ?",
                 [$user_id, $comments, $id]
             );
-            
+
             if ($stmt->affected_rows > 0) {
                 Response::json([
                     'message' => 'Request approved and merged successfully',
@@ -200,7 +201,7 @@ class ApprovalController extends BaseModel
                         SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) as approved,
                         SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) as rejected
                       FROM external_approvals";
-        
+
         $stats = $this->fetch_one($stats_sql);
         Response::json($stats);
     }
@@ -208,7 +209,7 @@ class ApprovalController extends BaseModel
     private function get_approval($id)
     {
         return $this->fetch_one(
-            "SELECT a.*, c.prefix, c.name as company_name, CONCAT_WS(u.first_name, last_name) as approved_by_name 
+            "SELECT a.*, c.prefix, c.name as company_name, CONCAT_WS(' ', u.first_name, last_name) as approved_by_name 
              FROM external_approvals a 
              JOIN external_companies c ON a.company_id = c.id 
              LEFT JOIN employee u ON a.approved_by = u.id 
@@ -260,7 +261,7 @@ class ApprovalController extends BaseModel
             error_log("Record $record_id not found in $from_table");
             return false;
         }
-        
+
 
         // Prepare record for insertion
         unset($record['id']);
@@ -273,21 +274,21 @@ class ApprovalController extends BaseModel
         $fields = implode(',', array_keys($record));
         $placeholders = str_repeat('?,', count($record) - 1) . '?';
 
-        // print_r('fields = ' . $fields. '................');
+        print_r('fields = ' . $fields. '................');
         // print_r('placeholders = ' . $placeholders . '................');
-        // print_r(json_encode(array_values($record)). '................');
+        print_r(json_encode(array_values($record)). '................');
         try {
             $stmt = $this->execute_query("INSERT INTO $to_table ($fields) VALUES ($placeholders)", array_values($record));
             $success = $stmt->affected_rows > 0;
 
-            
+
             if ($success) {
                 // echo ('success');
                 error_log("Successfully copied record $record_id from $from_table to $to_table");
             } else {
                 // echo ('not success');
             }
-            
+
             return $success;
         } catch (Exception $e) {
             // echo ('exception' . $e->getMessage());
@@ -313,13 +314,13 @@ class ApprovalController extends BaseModel
         try {
             $stmt = $this->execute_query("UPDATE $table SET $sets WHERE id = ?", $params);
             $success = $stmt->affected_rows > 0;
-            
+
             if ($success) {
                 error_log("Successfully updated record $id in $table");
             } else {
                 error_log("No rows affected when updating record $id in $table");
             }
-            
+
             return $success;
         } catch (Exception $e) {
             error_log("Error updating record: " . $e->getMessage());
@@ -332,13 +333,13 @@ class ApprovalController extends BaseModel
         try {
             $stmt = $this->execute_query("DELETE FROM $table WHERE id = ?", [$id]);
             $success = $stmt->affected_rows > 0;
-            
+
             if ($success) {
                 error_log("Successfully deleted record $id from $table");
             } else {
                 error_log("No rows affected when deleting record $id from $table");
             }
-            
+
             return $success;
         } catch (Exception $e) {
             error_log("Error deleting record: " . $e->getMessage());
